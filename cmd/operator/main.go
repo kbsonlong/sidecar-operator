@@ -68,16 +68,20 @@ func main() {
 		os.Exit(1)
 	}
 
-	if _, err := kube.EnsureTransparentFallbackSuffix(
+	if _, err := kube.EnsureTransparentFallback(
 		ctx,
 		kc.Dynamic,
 		kc.EnvoyFilterGVR,
 		cfg.TransparentFallbackNS,
 		cfg.TransparentFallbackName,
 		cfg.AllowDomainSuffix,
+		cfg.ManagedWorkloadLabelKey,
+		cfg.ManagedWorkloadLabelValue,
+		cfg.ManagedResourceLabelKey,
+		cfg.ManagedResourceLabelValue,
 		cfg.DryRun,
 	); err != nil {
-		logger.Warn("ensure transparent fallback suffix failed", "err", err)
+		logger.Warn("ensure transparent fallback failed", "err", err)
 	}
 
 	sidecarPatcher := kube.NewSidecarPatcher(kc.Dynamic, kube.SidecarPatcherConfig{

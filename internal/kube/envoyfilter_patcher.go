@@ -1,11 +1,14 @@
 package kube
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
+	"text/template"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -121,6 +124,11 @@ func newBypassEnvoyFilter(namespace, workload, selectorLabelKey, managedWorkload
 		selectorLabels[managedWorkloadLabelKey] = managedWorkloadLabelValue
 	}
 
+	inline, _ := renderBypassLua(nil)
+	if inline == "" {
+		inline = "function envoy_on_request(handle)\n  local authority = handle:headers():get(\":authority\")\n  if authority == nil then\n    authority = handle:headers():get(\"host\")\n  end\n  if authority == nil or authority == \"\" then\n    return\n  end\n  local host = authority\n  local m_host, m_port = string.match(authority, \"^(.*):(%d+)$\")\n  if m_host ~= nil and m_port ~= nil then\n    host = m_host\n  end\n  local bypass = {}\n  if bypass[host] then\n    handle:headers():replace(\"x-sidecar-operator-bypass\", \"1\")\n    return\n  end\nend\n"
+	}
+
 	spec := map[string]interface{}{
 		"priority": int64(100),
 		"workloadSelector": map[string]interface{}{
@@ -148,7 +156,7 @@ func newBypassEnvoyFilter(namespace, workload, selectorLabelKey, managedWorkload
 						"name": "envoy.filters.http.lua",
 						"typed_config": map[string]interface{}{
 							"@type":       "type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua",
-							"inline_code": "function envoy_on_request(handle)\n  local authority = handle:headers():get(\":authority\")\n  if authority == nil then\n    authority = handle:headers():get(\"host\")\n  end\n  if authority == nil or authority == \"\" then\n    return\n  end\n  local host = authority\n  local m_host, m_port = string.match(authority, \"^(.*):(%d+)$\")\n  if m_host ~= nil and m_port ~= nil then\n    host = m_host\n  end\n  local bypass = {}\n  if bypass[host] then\n    handle:headers():replace(\"x-sidecar-operator-bypass\", \"1\")\n    return\n  end\nend\n",
+							"inline_code": inline,
 						},
 					},
 				},
@@ -169,6 +177,8 @@ func newBypassEnvoyFilter(namespace, workload, selectorLabelKey, managedWorkload
 		},
 	}
 }
+
+var bypassHostRe = regexp.MustCompile(`bypass\["([^"]+)"\]\s*=\s*true`)
 
 func ensureEnvoyFilterBypassHosts(obj *unstructured.Unstructured, hosts []string) (*unstructured.Unstructured, bool, error) {
 	clean := cleanStrings(hosts)
@@ -210,10 +220,15 @@ func ensureEnvoyFilterBypassHosts(obj *unstructured.Unstructured, hosts []string
 			continue
 		}
 
-		missing := make([]string, 0, len(clean))
+		existing := parseBypassHosts(inline)
+		exists := make(map[string]struct{}, len(existing))
+		for _, h := range existing {
+			exists[h] = struct{}{}
+		}
+
+		var missing []string
 		for _, h := range clean {
-			needle := fmt.Sprintf("bypass[\"%s\"] = true", h)
-			if strings.Contains(inline, needle) {
+			if _, ok := exists[h]; ok {
 				continue
 			}
 			missing = append(missing, h)
@@ -222,22 +237,15 @@ func ensureEnvoyFilterBypassHosts(obj *unstructured.Unstructured, hosts []string
 			return obj, false, nil
 		}
 
-		pivot := "local bypass = {}"
-		idx := strings.Index(inline, pivot)
-		if idx < 0 {
-			return nil, false, errors.New("lua bypass table anchor not found")
+		all := append([]string{}, existing...)
+		all = append(all, missing...)
+		all = cleanStrings(all)
+		sort.Strings(all)
+		nextInline, err := renderBypassLua(all)
+		if err != nil {
+			return nil, false, err
 		}
-
-		sort.Strings(missing)
-		var b strings.Builder
-		for _, h := range missing {
-			b.WriteString("\n  bypass[\"")
-			b.WriteString(h)
-			b.WriteString("\"] = true")
-		}
-
-		insertAt := idx + len(pivot)
-		typed["inline_code"] = inline[:insertAt] + b.String() + inline[insertAt:]
+		typed["inline_code"] = nextInline
 		value["typed_config"] = typed
 		patch["value"] = value
 		cp["patch"] = patch
@@ -248,3 +256,63 @@ func ensureEnvoyFilterBypassHosts(obj *unstructured.Unstructured, hosts []string
 
 	return nil, false, errors.New("no matching HTTP_FILTER patch with inline_code found")
 }
+
+func parseBypassHosts(inline string) []string {
+	matches := bypassHostRe.FindAllStringSubmatch(inline, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(matches))
+	for _, m := range matches {
+		if len(m) != 2 {
+			continue
+		}
+		h := strings.TrimSpace(m[1])
+		if h == "" {
+			continue
+		}
+		out = append(out, h)
+	}
+	return cleanStrings(out)
+}
+
+func renderBypassLua(hosts []string) (string, error) {
+	type model struct {
+		Hosts []string
+	}
+	t, err := template.New("bypass_lua").Parse(bypassLuaTemplate)
+	if err != nil {
+		return "", err
+	}
+	var b bytes.Buffer
+	if err := t.Execute(&b, model{Hosts: hosts}); err != nil {
+		return "", err
+	}
+	out := b.String()
+	if strings.TrimSpace(out) == "" {
+		return "", errors.New("rendered lua is empty")
+	}
+	return out, nil
+}
+
+const bypassLuaTemplate = `function envoy_on_request(handle)
+  local authority = handle:headers():get(":authority")
+  if authority == nil then
+    authority = handle:headers():get("host")
+  end
+  if authority == nil or authority == "" then
+    return
+  end
+  local host = authority
+  local m_host, m_port = string.match(authority, "^(.*):(%d+)$")
+  if m_host ~= nil and m_port ~= nil then
+    host = m_host
+  end
+  local bypass = {}{{- range .Hosts }}
+  bypass["{{ . }}"] = true{{- end }}
+  if bypass[host] then
+    handle:headers():replace("x-sidecar-operator-bypass", "1")
+    return
+  end
+end
+`

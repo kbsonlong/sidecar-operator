@@ -2,6 +2,13 @@
 
 `sidecar-operator` is a lightweight Istio operator that learns per-workload outbound dependencies from Envoy gRPC access logs and incrementally patches workload-specific `Sidecar` and bypass `EnvoyFilter` resources.
 
+## Documentation
+
+- See `docs/`:
+  - `docs/development.md`
+  - `docs/integration.md`
+  - `docs/testing.md`
+
 ## What it does
 
 - Receives fallback access logs from an Istio fallback gateway over gRPC ALS.
