@@ -1,0 +1,121 @@
+apiVersion: networking.istio.io/v1alpha3
+kind: EnvoyFilter
+metadata:
+  name: fallback-gateway-http-dfp
+  namespace: istio-system
+spec:
+  workloadSelector:
+    labels:
+      istio: egressgateway
+  configPatches:
+  - applyTo: CLUSTER
+    match:
+      context: GATEWAY
+    patch:
+      operation: ADD
+      value:
+        name: als_cluster
+        connect_timeout: 2s
+        type: STRICT_DNS
+        lb_policy: ROUND_ROBIN
+        http2_protocol_options: {}
+        load_assignment:
+          cluster_name: als_cluster
+          endpoints:
+          - lb_endpoints:
+            - endpoint:
+                address:
+                  socket_address:
+                    address: sidecar-operator.istio-system.svc.cluster.local
+                    port_value: 9000
+  - applyTo: HTTP_FILTER
+    match:
+      context: GATEWAY
+      listener:
+        portNumber: 18080
+        filterChain:
+          filter:
+            name: envoy.filters.network.http_connection_manager
+            subFilter:
+              name: envoy.filters.http.router
+    patch:
+      operation: INSERT_FIRST
+      value:
+        name: envoy.filters.http.lua
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
+          inline_code: |
+            function envoy_on_request(handle)
+              local peer_id = handle:headers():get("x-envoy-peer-metadata-id")
+              if peer_id ~= nil and peer_id ~= "" then
+                handle:headers():replace("x-downstream-peer-metadata-id", peer_id)
+              end
+              local authority = handle:headers():get("x-original-authority")
+              if authority == nil or authority == "" then
+                authority = handle:headers():get(":authority")
+                if authority == nil then
+                  authority = handle:headers():get("host")
+                end
+              end
+              if authority == nil or authority == "" then
+                handle:respond({[":status"]="400"}, "missing authority")
+                return
+              end
+              local host = authority
+              local port = "80"
+              local m_host, m_port = string.match(authority, "^(.*):(%d+)$")
+              if m_host ~= nil and m_port ~= nil then
+                host = m_host
+                port = m_port
+              end
+              local suffix = ".svc.cluster.local"
+              if string.sub(host, -string.len(suffix)) ~= suffix then
+                handle:respond({[":status"]="403"}, "authority not allowed")
+                return
+              end
+              handle:headers():replace("x-original-authority", host)
+              handle:headers():replace("x-fallback-cluster", "outbound|" .. port .. "||" .. host)
+              handle:headers():replace(":authority", host)
+              handle:headers():replace("host", host)
+            end
+  - applyTo: NETWORK_FILTER
+    match:
+      context: GATEWAY
+      listener:
+        portNumber: 18080
+        filterChain:
+          filter:
+            name: envoy.filters.network.http_connection_manager
+    patch:
+      operation: MERGE
+      value:
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          access_log:
+          - name: envoy.access_loggers.http_grpc
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.access_loggers.grpc.v3.HttpGrpcAccessLogConfig
+              common_config:
+                log_name: fallback_gateway_als
+                grpc_service:
+                  envoy_grpc:
+                    cluster_name: als_cluster
+              additional_request_headers_to_log:
+              - x-source-namespace
+              - x-source-workload
+              - x-original-authority
+              - x-downstream-peer-metadata-id
+  - applyTo: HTTP_ROUTE
+    match:
+      context: GATEWAY
+      routeConfiguration:
+        name: http.18080
+        vhost:
+          name: "*:18080"
+          route:
+            action: ANY
+    patch:
+      operation: MERGE
+      value:
+        route:
+          cluster_header: x-fallback-cluster

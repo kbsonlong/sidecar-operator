@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: fallback-gateway
+  namespace: istio-system
+spec:
+  selector:
+    istio: egressgateway
+  ports:
+  - name: http-fallback
+    port: 80
+    targetPort: 18080

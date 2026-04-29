@@ -1,0 +1,29 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sidecar-operator
+  namespace: istio-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sidecar-operator
+  template:
+    metadata:
+      labels:
+        app: sidecar-operator
+    spec:
+      serviceAccountName: sidecar-operator
+      containers:
+      - name: operator
+        image: sidecar-operator:dev
+        imagePullPolicy: IfNotPresent
+        args:
+        - --als-listen-addr=:9000
+        - --metrics-listen-addr=:9090
+        - --allow-domain-suffix=.svc.cluster.local
+        ports:
+        - name: grpc-als
+          containerPort: 9000
+        - name: metrics
+          containerPort: 9090

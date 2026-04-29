@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: sidecar-operator
+  namespace: istio-system
+spec:
+  selector:
+    app: sidecar-operator
+  ports:
+  - name: grpc-als
+    port: 9000
+    targetPort: 9000
+  - name: metrics
+    port: 9090
+    targetPort: 9090

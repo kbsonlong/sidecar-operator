@@ -1,0 +1,66 @@
+apiVersion: networking.istio.io/v1alpha3
+kind: EnvoyFilter
+metadata:
+  name: transparent-fallback-managed
+  namespace: istio-system
+  labels:
+    app.kubernetes.io/managed-by: sidecar-operator
+spec:
+  workloadSelector:
+    labels:
+      sidecar-operator.io/managed: "true"
+  priority: -10
+  configPatches:
+  - applyTo: HTTP_FILTER
+    match:
+      context: SIDECAR_OUTBOUND
+      listener:
+        filterChain:
+          filter:
+            name: envoy.filters.network.http_connection_manager
+            subFilter:
+              name: envoy.filters.http.router
+    patch:
+      operation: INSERT_FIRST
+      value:
+        name: envoy.filters.http.lua
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
+          inline_code: |
+            function envoy_on_request(handle)
+              local bypass = handle:headers():get("x-sidecar-operator-bypass")
+              if bypass == "1" then
+                return
+              end
+              local authority = handle:headers():get(":authority")
+              if authority == nil then
+                authority = handle:headers():get("host")
+              end
+              if authority == nil or authority == "" then
+                return
+              end
+              local host = authority
+              local m_host, m_port = string.match(authority, "^(.*):(%d+)$")
+              if m_host ~= nil and m_port ~= nil then
+                host = m_host
+              end
+              if host == "fallback-gateway.istio-system.svc.cluster.local" then
+                return
+              end
+              local suffix = ".svc.cluster.local"
+              if string.sub(host, -string.len(suffix)) ~= suffix then
+                return
+              end
+              if string.sub(host, -string.len(".kube-system.svc.cluster.local")) == ".kube-system.svc.cluster.local" then
+                return
+              end
+              if string.sub(host, -string.len(".istio-system.svc.cluster.local")) == ".istio-system.svc.cluster.local" then
+                return
+              end
+              if host == "kubernetes.default.svc.cluster.local" then
+                return
+              end
+              handle:headers():replace("x-original-authority", host)
+              handle:headers():replace(":authority", "fallback-gateway.istio-system.svc.cluster.local")
+              handle:headers():replace("host", "fallback-gateway.istio-system.svc.cluster.local")
+            end

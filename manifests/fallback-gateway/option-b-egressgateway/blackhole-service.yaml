@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: fallback-blackhole
+  namespace: istio-system
+spec:
+  ports:
+  - port: 80
+    targetPort: 80
