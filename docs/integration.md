@@ -94,6 +94,10 @@ operator 启动时会确保目标 EnvoyFilter（默认 `istio-system/transparent
 
 operator 会把目标 EnvoyFilter 的 Lua 代码中的 `local suffix = "..."` 修改为当前 `--allow-domain-suffix`，避免数据面与控制面使用的 suffix 不一致（实现见 [transparent_fallback.go](file:///Users/zengshenglong/Code/GoWorkSpace/sidecar-operator/internal/kube/transparent_fallback.go)）。
 
+### 自愈（被误删自动补齐）
+
+operator 会按 `--transparent-fallback-reconcile-interval` 定期确保该 EnvoyFilter 存在并可用（默认 30s，设为 `0` 可禁用）。
+
 ## 5. 学习到的资源长什么样
 
 当 operator 从 ALS 日志中成功解析出 `(source workload -> destination service)` 后，会构造 hostEntry 并触发 patch（见 [server.go](file:///Users/zengshenglong/Code/GoWorkSpace/sidecar-operator/internal/als/server.go)）：

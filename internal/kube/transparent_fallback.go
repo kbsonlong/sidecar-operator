@@ -47,7 +47,10 @@ func EnsureTransparentFallback(ctx context.Context, dc dynamic.Interface, gvr sc
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		cur, err := rs.Get(ctx, name, metav1.GetOptions{})
 		if err != nil && apierrors.IsNotFound(err) {
-			obj := newTransparentFallbackEnvoyFilter(namespace, name, suffix, workloadSelectorLabelKey, workloadSelectorLabelValue, managedResourceLabelKey, managedResourceLabelValue)
+			obj, err := newTransparentFallbackEnvoyFilter(namespace, name, suffix, workloadSelectorLabelKey, workloadSelectorLabelValue, managedResourceLabelKey, managedResourceLabelValue)
+			if err != nil {
+				return err
+			}
 			changed = true
 			if dryRun {
 				return nil
@@ -77,7 +80,7 @@ func EnsureTransparentFallback(ctx context.Context, dc dynamic.Interface, gvr sc
 	return changed, nil
 }
 
-func newTransparentFallbackEnvoyFilter(namespace, name, suffix, workloadSelectorLabelKey, workloadSelectorLabelValue, managedResourceLabelKey, managedResourceLabelValue string) *unstructured.Unstructured {
+func newTransparentFallbackEnvoyFilter(namespace, name, suffix, workloadSelectorLabelKey, workloadSelectorLabelValue, managedResourceLabelKey, managedResourceLabelValue string) (*unstructured.Unstructured, error) {
 	labels := map[string]interface{}{}
 	if managedResourceLabelKey != "" && managedResourceLabelValue != "" {
 		labels[managedResourceLabelKey] = managedResourceLabelValue
@@ -87,7 +90,7 @@ func newTransparentFallbackEnvoyFilter(namespace, name, suffix, workloadSelector
 	}
 	inline, err := renderTransparentFallbackLua(suffix)
 	if err != nil {
-		panic(err)
+		return nil, err
 	}
 
 	spec := map[string]interface{}{
@@ -136,7 +139,7 @@ func newTransparentFallbackEnvoyFilter(namespace, name, suffix, workloadSelector
 			},
 			"spec": spec,
 		},
-	}
+	}, nil
 }
 
 func renderTransparentFallbackLua(suffix string) (string, error) {

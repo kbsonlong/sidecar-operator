@@ -26,6 +26,7 @@ type Config struct {
 	WorkloadSelectorLabelKey  string
 	TransparentFallbackNS     string
 	TransparentFallbackName   string
+	TransparentFallbackReconcileInterval time.Duration
 	AutoPatchFlushInterval    time.Duration
 	AutoPatchMaxBatch         int
 	AutoPatchIdleEvict        time.Duration
@@ -53,6 +54,7 @@ func Parse() (Config, error) {
 	flag.StringVar(&cfg.WorkloadSelectorLabelKey, "workload-selector-label-key", "app", "label key whose value matches the source workload name")
 	flag.StringVar(&cfg.TransparentFallbackNS, "transparent-fallback-namespace", "istio-system", "namespace containing the transparent fallback EnvoyFilter")
 	flag.StringVar(&cfg.TransparentFallbackName, "transparent-fallback-name", "transparent-fallback-managed", "name of the transparent fallback EnvoyFilter to patch")
+	flag.DurationVar(&cfg.TransparentFallbackReconcileInterval, "transparent-fallback-reconcile-interval", 30*time.Second, "reconcile interval to ensure transparent fallback EnvoyFilter exists (0 disables)")
 	flag.DurationVar(&cfg.AutoPatchFlushInterval, "autopatch-flush-interval", 5*time.Second, "debounce flush interval for batch patching")
 	flag.IntVar(&cfg.AutoPatchMaxBatch, "autopatch-max-batch", 50, "max learned hosts per workload before early flush")
 	flag.DurationVar(&cfg.AutoPatchIdleEvict, "autopatch-idle-evict", 10*time.Minute, "idle time before evicting pending workload state")

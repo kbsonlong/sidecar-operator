@@ -40,3 +40,18 @@ func TestEnsureEnvoyFilterLuaSuffix(t *testing.T) {
 		t.Fatal("expected suffix replaced")
 	}
 }
+
+func TestRenderTransparentFallbackLua_UsesSuffix(t *testing.T) {
+	t.Parallel()
+
+	out, err := renderTransparentFallbackLua(".corp.local")
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if !strings.Contains(out, `local suffix = ".corp.local"`) {
+		t.Fatal("expected suffix in lua")
+	}
+	if strings.Contains(out, ".svc.cluster.local") {
+		t.Fatal("did not expect hard-coded cluster.local")
+	}
+}

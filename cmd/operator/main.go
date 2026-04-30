@@ -83,6 +83,39 @@ func main() {
 	); err != nil {
 		logger.Warn("ensure transparent fallback failed", "err", err)
 	}
+	if cfg.TransparentFallbackReconcileInterval > 0 {
+		go func() {
+			ticker := time.NewTicker(cfg.TransparentFallbackReconcileInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					changed, err := kube.EnsureTransparentFallback(
+						ctx,
+						kc.Dynamic,
+						kc.EnvoyFilterGVR,
+						cfg.TransparentFallbackNS,
+						cfg.TransparentFallbackName,
+						cfg.AllowDomainSuffix,
+						cfg.ManagedWorkloadLabelKey,
+						cfg.ManagedWorkloadLabelValue,
+						cfg.ManagedResourceLabelKey,
+						cfg.ManagedResourceLabelValue,
+						cfg.DryRun,
+					)
+					if err != nil {
+						logger.Warn("reconcile transparent fallback failed", "err", err)
+						continue
+					}
+					if changed {
+						logger.Info("transparent fallback reconciled", "namespace", cfg.TransparentFallbackNS, "name", cfg.TransparentFallbackName)
+					}
+				}
+			}
+		}()
+	}
 
 	sidecarPatcher := kube.NewSidecarPatcher(kc.Dynamic, kube.SidecarPatcherConfig{
 		DryRun:                    cfg.DryRun,
